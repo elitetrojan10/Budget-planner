@@ -1,0 +1,30 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const form = $('planner');
+const currency = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2});
+const fmt = n => currency.format(n);
+const fields = ['days','nights','people','budget','travel','stay','food','activities','extra'];
+const key = 'tripwise-trips-v1';
+let current = null, trips = [];
+try { const data = JSON.parse(localStorage.getItem(key) || '[]'); if (Array.isArray(data)) trips = data.filter(t=>t && typeof t.id==='string' && typeof t.input?.destination==='string' && (()=>{try{TripBudget.calculate(t.input);return true}catch{return false}})()); } catch { $('notice').textContent='Saved trips could not be read.'; }
+function persist(next) { try {localStorage.setItem(key,JSON.stringify(next));trips=next;return true;} catch { $('notice').textContent='Browser storage unavailable or full.';return false; } }
+function read() {const input={destination:form.elements.destination.value.trim()}; if(!input.destination) throw new Error('Enter a destination.'); for(const f of fields) input[f]=form.elements[f].valueAsNumber; return input;}
+function fill(input) {for(const f of ['destination',...fields]) form.elements[f].value=input[f];}
+function node(tag,text,cls) {const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}
+function render(input,r) {
+  current={input,result:r}; $('output').hidden=false; $('summary').textContent=input.destination+' · '+input.days+' days · '+input.people+' travellers';
+  $('total').textContent=fmt(r.total); $('status').textContent=r.balance<0?'Over budget':r.balance===0?'Exactly on budget':'Within budget'; $('total').parentElement.classList.toggle('over',r.balance<0);
+  const used=Math.min(100,r.percent); $('progress-bar').style.width=used+'%'; $('progress-bar').classList.toggle('over',r.balance<0); $('progress-bar').parentElement.setAttribute('aria-valuenow',String(Math.round(used))); $('usage').textContent=Number.isFinite(r.percent)?r.percent.toFixed(1)+'% of budget used':'No budget set for these expenses';
+  $('balance-label').textContent=r.balance<0?'Budget shortfall':'Remaining'; $('balance').textContent=fmt(Math.abs(r.balance)); $('person').textContent=fmt(r.perPerson);
+  $('breakdown').replaceChildren(); for(const [name,value] of Object.entries(r.costs)){const item=node('div',undefined,'expense'); const line=node('div');line.append(node('span',name),node('strong',fmt(value)));const bar=node('div',undefined,'bar');const fill=node('span');fill.style.width=(r.total?value/r.total*100:0)+'%';bar.append(fill);item.append(line,bar);$('breakdown').append(item);}
+  const top=Object.entries(r.costs).sort((a,b)=>b[1]-a[1])[0][0]; const suggestions={Travel:'compare trains, buses and advance bookings',Stay:'compare hostels and shared rooms',Food:'try local eateries and set a daily food limit',Activities:'choose free attractions and affordable passes',Other:'review optional purchases and extras'};
+  $('tip').textContent=r.balance<0?'Reduce costs by '+fmt(-r.balance)+'. Start with '+top.toLowerCase()+': '+suggestions[top]+'.':r.total===0?'Add realistic expense estimates before booking.':r.balance===0?'Consider leaving extra room for unexpected expenses.':'You have '+fmt(r.balance)+' left. Keep a portion for emergencies or unexpected costs.';
+}
+function calculate(){ $('error').textContent=''; $('notice').textContent=''; try{const input=read(); render(input,TripBudget.calculate(input));return true;}catch(e){clear();$('error').textContent=e.message;return false;} }
+function clear(){current=null;$('output').hidden=true;$('summary').textContent='Fill in your trip details to see your estimates.';}
+form.addEventListener('submit',e=>{e.preventDefault();calculate();}); form.addEventListener('input',()=>{clear();$('error').textContent='';$('notice').textContent='';});form.addEventListener('reset',()=>{clear();$('error').textContent='';$('notice').textContent='';});
+$('example').addEventListener('click',()=>{fill({destination:'Goa',days:3,nights:2,people:2,budget:15000,travel:1800,stay:2200,food:500,activities:700,extra:500});calculate();});
+$('save').addEventListener('click',()=>{if(!current)return; const entry={id:globalThis.crypto?.randomUUID?.() || Date.now()+'-'+Math.random(),input:{...current.input}};if(persist([entry,...trips])){$('notice').textContent='Trip saved!';renderSaved();}});
+function renderSaved(){const list=$('saved-list');list.replaceChildren();if(!trips.length){list.append(node('p','No trips saved yet.','muted'));return;}for(const t of trips){const r=TripBudget.calculate(t.input);const row=node('div',undefined,'saved-item');const details=node('div');details.append(node('strong',t.input.destination),node('p',t.input.days+' days · '+t.input.people+' travellers · '+fmt(r.total)+' estimated'),node('p',(r.balance<0?'Over budget by':'Remaining')+' '+fmt(Math.abs(r.balance))));const actions=node('div',undefined,'actions');const load=node('button','Load','secondary');load.onclick=()=>{fill(t.input);calculate();form.scrollIntoView({behavior:'smooth'});};const remove=node('button','Delete','secondary');remove.onclick=()=>{if(confirm('Delete this saved trip?')&&persist(trips.filter(x=>x.id!==t.id)))renderSaved();};actions.append(load,remove);row.append(details,actions);list.append(row);}}
+$('export').addEventListener('click',()=>{if(!current)return;const {input,result:r}=current;const quote=v=>{let s=String(v);if(/^[\s]*[=+\-@\t\r]/.test(s)&&typeof v==='string')s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['Field','Value'],['Destination',input.destination],['Days',input.days],['Nights',input.nights],['Travellers',input.people],['Budget (INR)',input.budget],...Object.entries(r.costs),['Total',r.total],['Balance',r.balance],['Per person',r.perPerson.toFixed(2)]];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(row=>row.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='tripwise-budget.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+renderSaved();
